@@ -148,6 +148,76 @@ router.post('/:id/join', authMiddleware, (req: AuthRequest, res: Response): void
   res.json(updatedOrder);
 });
 
+// PATCH /api/orders/:id - update order info (creator only, before deadline)
+router.patch('/:id', authMiddleware, (req: AuthRequest, res: Response): void => {
+  const orderId = Number(req.params.id);
+  const { title, shop_name, deadline } = req.body;
+
+  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+
+  if (!order) {
+    res.status(404).json({ error: '拼单不存在' });
+    return;
+  }
+
+  if (order.creator_id !== req.user!.userId) {
+    res.status(403).json({ error: '只有发起人才能修改拼单' });
+    return;
+  }
+
+  if (order.status !== 'open') {
+    res.status(400).json({ error: '拼单已结束，无法修改' });
+    return;
+  }
+
+  if (new Date(order.deadline as string).getTime() < Date.now()) {
+    res.status(400).json({ error: '拼单已截止，无法修改' });
+    return;
+  }
+
+  const updates: string[] = [];
+  const params: (string | number)[] = [];
+
+  if (title !== undefined && String(title).trim()) {
+    updates.push('title = ?');
+    params.push(String(title).trim());
+  }
+  if (shop_name !== undefined && String(shop_name).trim()) {
+    updates.push('shop_name = ?');
+    params.push(String(shop_name).trim());
+  }
+  if (deadline !== undefined) {
+    const newDeadline = new Date(deadline);
+    if (isNaN(newDeadline.getTime())) {
+      res.status(400).json({ error: '截止时间格式无效' });
+      return;
+    }
+    updates.push('deadline = ?');
+    params.push(newDeadline.toISOString());
+  }
+
+  if (updates.length === 0) {
+    res.status(400).json({ error: '没有需要修改的字段' });
+    return;
+  }
+
+  updates.push("updated_at = datetime('now')");
+  params.push(orderId);
+
+  db.prepare(`UPDATE orders SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+
+  const updatedOrder = db.prepare(`
+    SELECT o.*, u.username as creator_username, u.nickname as creator_nickname,
+      (SELECT COUNT(DISTINCT user_id) FROM order_items WHERE order_id = o.id) as participant_count,
+      (SELECT COALESCE(SUM(amount), 0) FROM order_items WHERE order_id = o.id) as current_total
+    FROM orders o
+    JOIN users u ON o.creator_id = u.id
+    WHERE o.id = ?
+  `).get(orderId);
+
+  res.json(updatedOrder);
+});
+
 // PATCH /api/orders/:id/complete - mark order as completed (creator only)
 router.patch('/:id/complete', authMiddleware, (req: AuthRequest, res: Response): void => {
   const orderId = Number(req.params.id);

@@ -24,6 +24,7 @@ interface OrderDetail {
   total_amount: number | null;
   cost_per_person: number | null;
   completed_at: string | null;
+  updated_at: string | null;
   creator_id: number;
   creator_username: string;
   creator_nickname: string;
@@ -118,7 +119,29 @@ const s = {
   },
   empty: { textAlign: 'center' as const, padding: 20, color: '#999', fontSize: 14 },
   loading: { textAlign: 'center' as const, padding: 40, color: '#999' },
+  editBtn: {
+    width: '100%', padding: '14px', background: '#ff9800', color: '#fff', border: 'none',
+    borderRadius: 8, fontSize: 16, fontWeight: 600, marginBottom: 16,
+  },
+  editField: { display: 'flex', flexDirection: 'column' as const, gap: 6, marginBottom: 12 },
+  editLabel: { fontSize: 14, fontWeight: 500, color: '#555' },
+  editInput: {
+    width: '100%', padding: '10px 14px', border: '1px solid #e0e0e0', borderRadius: 8,
+    fontSize: 14, outline: 'none', boxSizing: 'border-box' as const,
+  },
+  editHint: { fontSize: 12, color: '#999' },
+  noticeBanner: {
+    background: '#fff3e0', borderRadius: 8, padding: '10px 16px',
+    marginBottom: 16, fontSize: 13, color: '#e65100', display: 'flex',
+    alignItems: 'center', gap: 6,
+  },
 };
+
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 export default function OrderDetail({ orderId }: { orderId: number }) {
   const { navigate } = useRouter();
@@ -132,6 +155,10 @@ export default function OrderDetail({ orderId }: { orderId: number }) {
   const [totalAmount, setTotalAmount] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [showEdit, setShowEdit] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editShopName, setEditShopName] = useState('');
+  const [editDeadline, setEditDeadline] = useState('');
 
   const fetchOrder = () => {
     api.get(`/orders/${orderId}`)
@@ -185,6 +212,38 @@ export default function OrderDetail({ orderId }: { orderId: number }) {
     }
   };
 
+  const openEdit = () => {
+    if (!order) return;
+    setEditTitle(order.title);
+    setEditShopName(order.shop_name);
+    setEditDeadline(new Date(order.deadline).toISOString().slice(0, 16));
+    setShowEdit(true);
+    setError('');
+  };
+
+  const handleEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!editTitle.trim()) { setError('标题不能为空'); return; }
+    if (!editShopName.trim()) { setError('店铺不能为空'); return; }
+    if (!editDeadline) { setError('请选择截止时间'); return; }
+    setSubmitting(true);
+    try {
+      await api.patch(`/orders/${orderId}`, {
+        title: editTitle.trim(),
+        shop_name: editShopName.trim(),
+        deadline: new Date(editDeadline).toISOString(),
+      });
+      setShowEdit(false);
+      fetchOrder();
+    } catch (err: unknown) {
+      const axiosErr = err as AxiosError<{ error?: string }>;
+      setError(axiosErr.response?.data?.error || '修改失败');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   if (loading) return React.createElement(React.Fragment, null,
     React.createElement(Header, null),
     React.createElement('div', { className: 'page-container' },
@@ -202,6 +261,7 @@ export default function OrderDetail({ orderId }: { orderId: number }) {
   const isCreator = user?.id === order.creator_id;
   const isOpen = order.status === 'open';
   const isCompleted = order.status === 'completed';
+  const deadlineExpired = new Date(order.deadline).getTime() < Date.now();
 
   // Group items by user
   const userMap = new Map<number, { nickname: string; username: string; items: OrderItem[]; total: number }>();
@@ -227,6 +287,10 @@ export default function OrderDetail({ orderId }: { orderId: number }) {
         style: s.back,
         onClick: () => navigate('/'),
       }, '← 返回首页'),
+
+      order.updated_at && React.createElement('div', { style: s.noticeBanner },
+        '📝 发起人已修改拼单信息（', formatTime(order.updated_at), '）'
+      ),
 
       // Order info card
       React.createElement('div', { style: s.card },
@@ -273,10 +337,15 @@ export default function OrderDetail({ orderId }: { orderId: number }) {
         onClick: () => setShowJoin(true),
       }, '\u{1F64B} 我要加入拼单'),
 
-      isOpen && isCreator && !showComplete && React.createElement('button', {
+      isOpen && isCreator && !showComplete && !showEdit && React.createElement('button', {
         style: s.completeBtn,
         onClick: () => setShowComplete(true),
       }, '✅ 标记拼单完成'),
+
+      isOpen && isCreator && !deadlineExpired && !showEdit && !showComplete && React.createElement('button', {
+        style: s.editBtn,
+        onClick: openEdit,
+      }, '✏️ 修改拼单信息'),
 
       // Join form
       showJoin && React.createElement('div', { style: { ...s.card, ...s.joinForm } },
@@ -307,6 +376,53 @@ export default function OrderDetail({ orderId }: { orderId: number }) {
               type: 'submit', disabled: submitting,
             }, submitting ? '提交中...' : '确认加入'),
           )
+        ),
+      ),
+
+      // Edit form
+      showEdit && React.createElement('div', { style: { ...s.card, ...s.joinForm } },
+        React.createElement('div', { style: s.joinFormTitle }, '✏️ 修改拼单信息'),
+        React.createElement('div', { style: { fontSize: 13, color: '#999', marginBottom: 12 } },
+          '截止前可修改标题、店铺和截止时间，已参与的伙伴会看到变更提示'
+        ),
+        error && React.createElement('div', { style: s.error }, error),
+        React.createElement('form', { onSubmit: handleEdit },
+          React.createElement('div', { style: s.editField },
+            React.createElement('label', { style: s.editLabel }, '拼单标题'),
+            React.createElement('input', {
+              style: s.editInput,
+              value: editTitle,
+              onChange: (e: React.ChangeEvent<HTMLInputElement>) => setEditTitle(e.target.value),
+            }),
+          ),
+          React.createElement('div', { style: s.editField },
+            React.createElement('label', { style: s.editLabel }, '店铺名称'),
+            React.createElement('input', {
+              style: s.editInput,
+              value: editShopName,
+              onChange: (e: React.ChangeEvent<HTMLInputElement>) => setEditShopName(e.target.value),
+            }),
+          ),
+          React.createElement('div', { style: s.editField },
+            React.createElement('label', { style: s.editLabel }, '截止时间'),
+            React.createElement('input', {
+              style: s.editInput, type: 'datetime-local',
+              value: editDeadline,
+              onChange: (e: React.ChangeEvent<HTMLInputElement>) => setEditDeadline(e.target.value),
+            }),
+            React.createElement('span', { style: s.editHint }, '修改截止时间后，拼单将按新时间开放'),
+          ),
+          React.createElement('div', { style: { display: 'flex', gap: 8 } },
+            React.createElement('button', {
+              style: { ...s.joinSubmit, background: '#666' },
+              type: 'button',
+              onClick: () => { setShowEdit(false); setError(''); },
+            }, '取消'),
+            React.createElement('button', {
+              style: { ...s.joinSubmit, background: '#ff9800', ...(submitting ? { opacity: 0.6 } : {}) },
+              type: 'submit', disabled: submitting,
+            }, submitting ? '保存中...' : '保存修改'),
+          ),
         ),
       ),
 

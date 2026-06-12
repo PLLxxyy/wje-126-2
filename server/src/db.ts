@@ -51,6 +51,11 @@ export function initializeDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_order_items_user ON order_items(user_id);
   `);
 
+  const columns = db.prepare("PRAGMA table_info(orders)").all() as { name: string }[];
+  if (!columns.some((c) => c.name === 'updated_at')) {
+    db.exec("ALTER TABLE orders ADD COLUMN updated_at TEXT");
+  }
+
   console.log('Database initialized successfully');
 }
 
